@@ -290,7 +290,7 @@ local MODDED = {
     InfiniteAmmo   = { magazineSize = math.huge, _ammo = math.huge },
     NoSpread       = { spread = 0, spreadADS = 0 },
     InstantReload  = { reloadTime = 0 },
-    FastShoot      = { rateOfFire = 99999 },
+    FastShoot      = { rateOfFire = math.huge },
     NoRecoil       = { recoilMax = Vector2.new(0, 0), recoilMin = Vector2.new(0, 0) },
     AutoFire       = { fireMode = "Auto" },
 }
