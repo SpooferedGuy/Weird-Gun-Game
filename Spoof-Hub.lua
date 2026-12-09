@@ -5,6 +5,131 @@ local UI = Build({
     ScriptName = "SpoofHub - WeirdGunGame",
 })
 
+-- ============================================
+-- AUTO EXECUTE ON TELEPORT (injeta na aba Settings da library)
+-- ============================================
+local queueteleport = (type(queue_on_teleport) == "function" and queue_on_teleport)
+    or (syn and syn.queue_on_teleport)
+    or (fluxus and fluxus.queue_on_teleport)
+
+local AUTO_EXECUTE_URL = "https://raw.githubusercontent.com/SpooferedGuy/Weird-Gun-Game/refs/heads/main/Spoof-Hub.lua"
+
+local KeepAutoExecute = true
+local TeleportCheck = false
+
+game:GetService("Players").LocalPlayer.OnTeleport:Connect(function(State)
+    if not KeepAutoExecute or TeleportCheck or not queueteleport then return end
+    TeleportCheck = true
+    pcall(queueteleport, "loadstring(game:HttpGet('" .. AUTO_EXECUTE_URL .. "'))()")
+end)
+
+-- Localiza a página da aba Settings (a que tem o TextBox de nome de config)
+local SettingsPage
+local Container = UI.Main:FindFirstChildWhichIsA("Frame") -- pode não ser o Container direto
+-- procura o Container real: Frame filho do Main que contém ScrollingFrames de abas
+for _, child in ipairs(UI.Main:GetChildren()) do
+    if child:IsA("Frame") then
+        for _, sub in ipairs(child:GetChildren()) do
+            if sub:IsA("ScrollingFrame") then
+                -- achou o Container
+                for _, page in ipairs(child:GetChildren()) do
+                    if page:IsA("ScrollingFrame") then
+                        local box = page:FindFirstChildWhichIsA("TextBox", true)
+                        if box and box.PlaceholderText == "Enter a configuration name..." then
+                            SettingsPage = page
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        if SettingsPage then break end
+    end
+end
+
+if SettingsPage then
+    -- Constrói o toggle manualmente no mesmo estilo da library
+    local TweenService = game:GetService("TweenService")
+    local THEME = {
+        Secondary = Color3.fromRGB(35, 35, 42),
+        Tertiary  = Color3.fromRGB(45, 45, 55),
+        Accent    = Color3.fromRGB(220, 50, 50),
+        Text      = Color3.fromRGB(240, 240, 245),
+    }
+    local FONT     = Enum.Font.GothamMedium
+    local FONTBOLD = Enum.Font.GothamBold
+
+    local state = true
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 45)
+    frame.BackgroundColor3 = THEME.Secondary
+    frame.BorderSizePixel = 0
+    frame.Parent = SettingsPage
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = frame
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingTop = UDim.new(0, 12)
+    pad.PaddingBottom = UDim.new(0, 12)
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 12)
+    pad.Parent = frame
+
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1
+    lbl.Size = UDim2.new(1, -90, 1, 0)
+    lbl.Font = FONT
+    lbl.Text = "Auto Execute on Teleport"
+    lbl.TextColor3 = THEME.Text
+    lbl.TextSize = 19
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = frame
+
+    local switch = Instance.new("TextButton")
+    switch.Size = UDim2.fromOffset(60, 30)
+    switch.Position = UDim2.new(1, -60, 0.5, -15)
+    switch.BackgroundColor3 = THEME.Accent
+    switch.BorderSizePixel = 0
+    switch.Text = ""
+    switch.AutoButtonColor = false
+    switch.Parent = frame
+
+    local sCorner = Instance.new("UICorner")
+    sCorner.CornerRadius = UDim.new(0, 15)
+    sCorner.Parent = switch
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(21, 21)
+    knob.Position = UDim2.new(1, -25, 0.5, -10)
+    knob.BackgroundColor3 = Color3.new(1, 1, 1)
+    knob.BorderSizePixel = 0
+    knob.Parent = switch
+
+    local kCorner = Instance.new("UICorner")
+    kCorner.CornerRadius = UDim.new(0, 11)
+    kCorner.Parent = knob
+
+    local function tween(o, t, p)
+        TweenService:Create(o,
+            TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            p):Play()
+    end
+
+    switch.MouseButton1Click:Connect(function()
+        state = not state
+        KeepAutoExecute = state
+        if not state then TeleportCheck = false end
+        tween(switch, 0.15, {
+            BackgroundColor3 = state and THEME.Accent or THEME.Tertiary
+        })
+        tween(knob, 0.15, {
+            Position = state and UDim2.new(1, -25, 0.5, -10) or UDim2.fromOffset(5, 5)
+        })
+    end)
+end
+
 local CombatTab = UI.CreateTab("Combat🔫")
 local PlayerTab = UI.CreateTab("Player👤")
 
