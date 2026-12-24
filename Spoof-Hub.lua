@@ -6,7 +6,7 @@ local UI = Build({
 })
 
 -- ============================================
--- AUTO EXECUTE ON TELEPORT (injeta na aba Settings da library)
+-- AUTO EXECUTE ON TELEPORT
 -- ============================================
 local queueteleport = (type(queue_on_teleport) == "function" and queue_on_teleport)
     or (syn and syn.queue_on_teleport)
@@ -23,15 +23,11 @@ game:GetService("Players").LocalPlayer.OnTeleport:Connect(function(State)
     pcall(queueteleport, "loadstring(game:HttpGet('" .. AUTO_EXECUTE_URL .. "'))()")
 end)
 
--- Localiza a página da aba Settings (a que tem o TextBox de nome de config)
 local SettingsPage
-local Container = UI.Main:FindFirstChildWhichIsA("Frame") -- pode não ser o Container direto
--- procura o Container real: Frame filho do Main que contém ScrollingFrames de abas
 for _, child in ipairs(UI.Main:GetChildren()) do
     if child:IsA("Frame") then
         for _, sub in ipairs(child:GetChildren()) do
             if sub:IsA("ScrollingFrame") then
-                -- achou o Container
                 for _, page in ipairs(child:GetChildren()) do
                     if page:IsA("ScrollingFrame") then
                         local box = page:FindFirstChildWhichIsA("TextBox", true)
@@ -48,7 +44,6 @@ for _, child in ipairs(UI.Main:GetChildren()) do
 end
 
 if SettingsPage then
-    -- Constrói o toggle manualmente no mesmo estilo da library
     local TweenService = game:GetService("TweenService")
     local THEME = {
         Secondary = Color3.fromRGB(35, 35, 42),
@@ -132,6 +127,7 @@ end
 
 local CombatTab = UI.CreateTab("Combat🔫")
 local PlayerTab = UI.CreateTab("Player👤")
+local FarmTab   = UI.CreateTab("Farm⚡")
 
 --==============================================
 -- SERVIÇOS
@@ -141,23 +137,24 @@ local Players      = game:GetService("Players")
 local LocalPlayer  = Players.LocalPlayer
 local Workspace    = game:GetService("Workspace")
 local Camera       = Workspace.CurrentCamera
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 --==============================================
--- CONFIG (Gun Mods + Aimbot)
+-- CONFIG
 --==============================================
 local Config = {
     InfiniteAmmo   = false,
+    MagazineSize   = math.huge,
     NoSpread       = false,
     InstantReload  = false,
+    ReloadTime     = 0,
     FastShoot      = false,
+    FireRate       = math.huge,
     NoRecoil       = false,
     AutoFire       = false,
     Aimbot         = false,
 }
 
---==============================================
--- SETTINGS
---==============================================
 local Settings = {
     AimbotOn           = false,
     ShowFOV            = true,
@@ -169,7 +166,6 @@ local Settings = {
     OwnTeamColor       = Color3.fromRGB(0, 0, 255),
     OpponentTeamColor  = Color3.fromRGB(255, 0, 0),
 
-    -- Player
     LoopSpeedOn        = false,
     LoopSpeedValue     = 16,
     LoopJumpOn         = false,
@@ -300,7 +296,7 @@ Workspace.DescendantAdded:Connect(function(descendant)
 end)
 
 --==============================================
--- AIMBOT — LÓGICA ORIGINAL DO SEU HUB
+-- AIMBOT
 --==============================================
 local CachedTeammates = {}
 local CachedEnemies = {}
@@ -412,12 +408,12 @@ end)
 -- MODS DE ARMA
 --==============================================
 local MODDED = {
-    InfiniteAmmo   = { magazineSize = math.huge, _ammo = math.huge },
-    NoSpread       = { spread = 0, spreadADS = 0 },
-    InstantReload  = { reloadTime = 0 },
-    FastShoot      = { rateOfFire = math.huge },
-    NoRecoil       = { recoilMax = Vector2.new(0, 0), recoilMin = Vector2.new(0, 0) },
-    AutoFire       = { fireMode = "Auto" },
+    InfiniteAmmo   = function() return { magazineSize = Config.MagazineSize, _ammo = Config.MagazineSize } end,
+    NoSpread       = function() return { spread = 0, spreadADS = 0 } end,
+    InstantReload  = function() return { reloadTime = Config.ReloadTime } end,
+    FastShoot      = function() return { rateOfFire = Config.FireRate } end,
+    NoRecoil       = function() return { recoilMax = Vector2.new(0, 0), recoilMin = Vector2.new(0, 0) } end,
+    AutoFire       = function() return { fireMode = "Auto" } end,
 }
 
 local OriginalValues = setmetatable({}, { __mode = "k" })
@@ -443,8 +439,9 @@ local function restoreAttribute(tool, attr)
 end
 
 local function applyMod(tool, key)
-    local mods = MODDED[key]
-    if not mods then return end
+    local modFn = MODDED[key]
+    if not modFn then return end
+    local mods = modFn()
     for attr, value in pairs(mods) do
         backupAttribute(tool, attr)
         pcall(function() tool:SetAttribute(attr, value) end)
@@ -452,8 +449,9 @@ local function applyMod(tool, key)
 end
 
 local function restoreMod(tool, key)
-    local mods = MODDED[key]
-    if not mods then return end
+    local modFn = MODDED[key]
+    if not modFn then return end
+    local mods = modFn()
     for attr, _ in pairs(mods) do restoreAttribute(tool, attr) end
 end
 
@@ -532,13 +530,14 @@ task.spawn(function()
 end)
 
 --==============================================
--- HITBOXES (Players + NPCs) — tamanho 25, transparência 0
+-- HITBOXES (somem ao morrer, voltam ao respawnar)
 --==============================================
 local HitboxEnabled = false
 local HITBOX_SIZE = 25
 local HITBOX_TRANSPARENCY = 1
 
 local OriginalHeadProps = {}
+local DeathConnections = {}
 
 local function saveHeadOriginal(head)
     if not OriginalHeadProps[head] then
@@ -562,18 +561,28 @@ local function applyHeadHitbox(head)
     end)
 end
 
+local function restoreHead(head)
+    local props = OriginalHeadProps[head]
+    if not props then return end
+    if head and head.Parent then
+        pcall(function()
+            head.Size = props.Size
+            head.Transparency = props.Transparency
+            head.CanCollide = props.CanCollide
+            head.Massless = props.Massless
+        end)
+    end
+end
+
 local function restoreAllHeads()
-    for head, props in pairs(OriginalHeadProps) do
-        if head and head.Parent then
-            pcall(function()
-                head.Size = props.Size
-                head.Transparency = props.Transparency
-                head.CanCollide = props.CanCollide
-                head.Massless = props.Massless
-            end)
-        end
+    for head, _ in pairs(OriginalHeadProps) do
+        restoreHead(head)
     end
     OriginalHeadProps = {}
+    for _, conn in pairs(DeathConnections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    DeathConnections = {}
 end
 
 local function applyAllHitboxes()
@@ -584,15 +593,43 @@ local function applyAllHitboxes()
             local humanoid = model:FindFirstChildOfClass("Humanoid")
             local head = model:FindFirstChild("Head")
             if humanoid and head and model ~= LocalPlayer.Character then
-                applyHeadHitbox(head)
+                if humanoid.Health > 0 then
+                    applyHeadHitbox(head)
+
+                    if not DeathConnections[humanoid] then
+                        DeathConnections[humanoid] = humanoid.Died:Connect(function()
+                            restoreHead(head)
+                        end)
+                    end
+                else
+                    restoreHead(head)
+                end
             end
         end
     end
 end
 
+Workspace.DescendantAdded:Connect(function(descendant)
+    if not HitboxEnabled then return end
+    if descendant:IsA("Model") then
+        local humanoid = descendant:FindFirstChildOfClass("Humanoid")
+        local head = descendant:FindFirstChild("Head")
+        if humanoid and head and descendant ~= LocalPlayer.Character then
+            if humanoid.Health > 0 then
+                applyHeadHitbox(head)
+                if not DeathConnections[humanoid] then
+                    DeathConnections[humanoid] = humanoid.Died:Connect(function()
+                        restoreHead(head)
+                    end)
+                end
+            end
+        end
+    end
+end)
+
 task.spawn(function()
     while true do
-        task.wait(1)
+        task.wait(0.5)
         if HitboxEnabled then
             applyAllHitboxes()
         end
@@ -602,8 +639,6 @@ end)
 --==============================================
 -- TOGGLES - COMBAT
 --==============================================
-
--- ESP primeiro (em cima)
 CombatTab.AddToggle("ESP", false, function(Value)
     Settings.ESPOn = Value
     if Value then
@@ -626,11 +661,60 @@ CombatTab.AddToggle("Hitboxes", false, function(Value)
     end
 end)
 
-CombatTab.AddToggle("Infinite Ammo", false, function(Value) Config.InfiniteAmmo = Value; refreshAllTools() end)
-CombatTab.AddToggle("Instant Reload", false, function(Value) Config.InstantReload = Value; refreshAllTools() end)
+CombatTab.AddToggle("Infinite Ammo", false, function(Value)
+    Config.InfiniteAmmo = Value
+    refreshAllTools()
+end)
+
+CombatTab.AddInput("Magazine Size", "inf", function(Value)
+    local num = tonumber(Value)
+    if num and num > 0 then
+        Config.MagazineSize = num
+    else
+        Config.MagazineSize = math.huge
+    end
+    if Config.InfiniteAmmo then
+        refreshAllTools()
+    end
+end)
+
+CombatTab.AddToggle("Instant Reload", false, function(Value)
+    Config.InstantReload = Value
+    refreshAllTools()
+end)
+
+CombatTab.AddInput("Reload Time", "0", function(Value)
+    local num = tonumber(Value)
+    if num and num >= 0 then
+        Config.ReloadTime = num
+    else
+        Config.ReloadTime = 0
+    end
+    if Config.InstantReload then
+        refreshAllTools()
+    end
+end)
+
 CombatTab.AddToggle("No Spread", false, function(Value) Config.NoSpread = Value; refreshAllTools() end)
 CombatTab.AddToggle("No Recoil", false, function(Value) Config.NoRecoil = Value; refreshAllTools() end)
-CombatTab.AddToggle("Fast Shoot", false, function(Value) Config.FastShoot = Value; refreshAllTools() end)
+
+CombatTab.AddToggle("Fast Shoot", false, function(Value)
+    Config.FastShoot = Value
+    refreshAllTools()
+end)
+
+CombatTab.AddInput("Fire Rate", "inf", function(Value)
+    local num = tonumber(Value)
+    if num and num > 0 then
+        Config.FireRate = num
+    else
+        Config.FireRate = math.huge
+    end
+    if Config.FastShoot then
+        refreshAllTools()
+    end
+end)
+
 CombatTab.AddToggle("Auto Fire", false, function(Value)
     Config.AutoFire = Value
     refreshAllTools()
@@ -733,5 +817,447 @@ if damageFolder then
 end
 
 PlayerTab.AddButton("Fly GUI", function()
-            loadstring(game:HttpGet("https://raw.githubusercontent.com/SpooferedGuy/Fly-Gui/main/fly-gui.lua"))()
+    loadstring(game:HttpGet("https://raw.githubusercontent.com/SpooferedGuy/Fly-Gui/main/fly-gui.lua"))()
+end)
+
+--==============================================
+-- FARM ⚡ — KILL ALL + KILL ALL TARGET + AFK KILL ALL + AUTO RESPAWN
+--==============================================
+local KillAllActive       = false
+local KillAllTargetActive = false
+local AfkKillAllActive    = false
+local AutoRespawnActive   = false
+local KillAllThread       = nil
+local KillAllTargetThread = nil
+local AfkKillAllThread    = nil
+local AutoRespawnThread   = nil
+
+-- ==========================================
+-- RETORNA A ARMA CUSTOMIZADA EQUIPADA (primária ou secundária)
+-- ==========================================
+local function getEquippedGun(character)
+    if not character then return nil end
+
+    for _, child in ipairs(character:GetChildren()) do
+        if child:IsA("Tool") and child.Name:match("^" .. LocalPlayer.Name .. "CustomGun_%d+$") then
+            return child
+        end
+    end
+
+    for _, child in ipairs(character:GetChildren()) do
+        if child:IsA("Tool") then
+            return child
+        end
+    end
+
+    return nil
+end
+
+-- ==========================================
+-- KILL ALL (não te move — atira em todos os inimigos vivos)
+-- ==========================================
+local function getEnemyTargets()
+    local list = {}
+    local myTeam = LocalPlayer.Team
+
+    local serverBots = Workspace:FindFirstChild("ServerBots")
+    if serverBots then
+        for _, bot in ipairs(serverBots:GetChildren()) do
+            local hum = bot:FindFirstChildOfClass("Humanoid")
+            local botTeam = bot:GetAttribute("BotTeam")
+            if hum and hum.Health > 0 and (botTeam == nil or botTeam ~= myTeam) then
+                table.insert(list, hum)
+            end
+        end
+    end
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Team ~= myTeam then
+            local char = plr.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                table.insert(list, hum)
+            end
+        end
+    end
+
+    return list
+end
+
+local function startKillAll()
+    if KillAllThread then return end
+    KillAllThread = task.spawn(function()
+        local events = ReplicatedStorage:WaitForChild("Events")
+        local shoot = events:WaitForChild("Shoot")
+
+        while KillAllActive do
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local gun = getEquippedGun(char)
+
+            if hrp and gun then
+                local targets = getEnemyTargets()
+                for _, target in ipairs(targets) do
+                    if target and target.Parent and target.Health > 0 then
+                        pcall(function()
+                            shoot:FireServer(unpack({
+                                tick(), gun, hrp.CFrame, true,
+                                { ["1"] = { target, false, true, 240 } },
+                            }))
+                        end)
+                    end
+                end
+            end
+
+            task.wait(0.05)
+        end
+
+        KillAllThread = nil
+    end)
+end
+
+local function stopKillAll()
+    KillAllActive = false
+    if KillAllThread then
+        task.cancel(KillAllThread)
+        KillAllThread = nil
+    end
+end
+
+FarmTab.AddToggle("Kill All", false, function(Value)
+    KillAllActive = Value
+    if Value then
+        startKillAll()
+    else
+        stopKillAll()
+    end
+end)
+
+-- ==========================================
+-- KILL ALL TARGET (ataca apenas NPCs chamados "Target")
+-- ==========================================
+local function getTargetNPCs()
+    local list = {}
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("Model") and obj.Name == "Target" then
+            local hum = obj:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                table.insert(list, hum)
+            end
+        end
+    end
+    return list
+end
+
+local function startKillAllTarget()
+    if KillAllTargetThread then return end
+    KillAllTargetThread = task.spawn(function()
+        local events = ReplicatedStorage:WaitForChild("Events")
+        local shoot = events:WaitForChild("Shoot")
+
+        while KillAllTargetActive do
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local gun = getEquippedGun(char)
+
+            if hrp and gun then
+                local targets = getTargetNPCs()
+                for _, target in ipairs(targets) do
+                    if target and target.Parent and target.Health > 0 then
+                        pcall(function()
+                            shoot:FireServer(unpack({
+                                tick(), gun, hrp.CFrame, true,
+                                { ["1"] = { target, false, true, 240 } },
+                            }))
+                        end)
+                    end
+                end
+            end
+
+            task.wait(0.05)
+        end
+
+        KillAllTargetThread = nil
+    end)
+end
+
+local function stopKillAllTarget()
+    KillAllTargetActive = false
+    if KillAllTargetThread then
+        task.cancel(KillAllTargetThread)
+        KillAllTargetThread = nil
+    end
+end
+
+FarmTab.AddToggle("Kill All Target", false, function(Value)
+    KillAllTargetActive = Value
+    if Value then
+        startKillAllTarget()
+    else
+        stopKillAllTarget()
+    end
+end)
+
+-- ==========================================
+-- AFK KILL ALL (entra no chão, atira em vários)
+-- ==========================================
+local function startAfkKillAll()
+    if AfkKillAllThread then return end
+    AfkKillAllActive = true
+
+    AfkKillAllThread = task.spawn(function()
+        local events = ReplicatedStorage:WaitForChild("Events")
+        local shoot = events:WaitForChild("Shoot")
+
+        local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+        local gun = getEquippedGun(character)
+        local hrp = character:WaitForChild("HumanoidRootPart")
+        local humanoid = character:WaitForChild("Humanoid")
+        local originalGravity = Workspace.Gravity
+
+        local active = true
+
+        local function disablePartCollision(part)
+            if not part or not part:IsA("BasePart") then return end
+            if part:IsDescendantOf(character) then return end
+            local parentModel = part.Parent
+            if not parentModel or not parentModel:IsA("Model") then return end
+            if not parentModel:FindFirstChildOfClass("Humanoid") then return end
+            local canCollide = part.CanCollide
+            if not canCollide then return end
+            part.CanCollide = false
+            task.delay(10, function()
+                if part and part:IsDescendantOf(Workspace) then
+                    part.CanCollide = canCollide
+                end
+            end)
+        end
+
+        hrp.Touched:Connect(function(part)
+            if active then disablePartCollision(part) end
         end)
+
+        local function getAllEnemies()
+            local list = {}
+            local myTeam = LocalPlayer.Team
+
+            local serverBots = Workspace:FindFirstChild("ServerBots")
+            if serverBots then
+                for _, bot in ipairs(serverBots:GetChildren()) do
+                    local hum = bot:FindFirstChildOfClass("Humanoid")
+                    local bt = bot:GetAttribute("BotTeam")
+                    if hum and hum.Health > 0 and (bt == nil or bt ~= myTeam) then
+                        table.insert(list, hum)
+                    end
+                end
+            end
+
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= LocalPlayer and plr.Team ~= myTeam then
+                    local c = plr.Character
+                    local hum = c and c:FindFirstChildOfClass("Humanoid")
+                    if hum and hum.Health > 0 then
+                        table.insert(list, hum)
+                    end
+                end
+            end
+
+            return list
+        end
+
+        local function approachNearest(enemies)
+            local nearest, nearestRoot, nearestDist = nil, nil, math.huge
+            for _, hum in ipairs(enemies) do
+                local root = hum.Parent and hum.Parent:FindFirstChild("HumanoidRootPart")
+                if root then
+                    local d = (root.Position - hrp.Position).Magnitude
+                    if d < nearestDist then
+                        nearest = hum
+                        nearestRoot = root
+                        nearestDist = d
+                    end
+                end
+            end
+
+            if not nearestRoot then return end
+
+            while (hrp.Position - nearestRoot.Position).Magnitude > 140 do
+                if not active then return end
+                local v5 = hrp.Position + (nearestRoot.Position - hrp.Position).Unit * 8
+                local vector = Vector3.new(v5.X, nearestRoot.Position.Y - 75, v5.Z)
+                hrp.CFrame = CFrame.new(vector)
+                hrp.Velocity = Vector3.new(0, -3, 0)
+                hrp.RotVelocity = Vector3.zero
+                task.wait(0.125)
+                if not nearestRoot or not nearestRoot.Parent then return end
+            end
+        end
+
+        Workspace.Gravity = 0
+        while active and AfkKillAllActive and character do
+            gun = getEquippedGun(character) or gun
+
+            local enemies = getAllEnemies()
+
+            if #enemies == 0 then
+                task.wait(0.1)
+            else
+                approachNearest(enemies)
+
+                for _, target in ipairs(enemies) do
+                    if target and target.Parent and target.Health > 0 and gun then
+                        pcall(function()
+                            shoot:FireServer(unpack({
+                                tick(), gun, hrp.CFrame, true,
+                                { ["1"] = { target, false, true, 240 } },
+                            }))
+                        end)
+                    end
+                end
+
+                task.wait(0.05)
+            end
+        end
+
+        Workspace.Gravity = originalGravity
+
+        if LocalPlayer.Team then
+            local spawnLocations = Workspace:FindFirstChild("SpawnLocations")
+            local teamFolder = spawnLocations and spawnLocations:FindFirstChild(LocalPlayer.Team.Name)
+            if teamFolder then
+                local best, bestDist = nil, math.huge
+                for _, v in ipairs(teamFolder:GetChildren()) do
+                    if v.Name == "SpawnLocation" and v:IsA("BasePart") then
+                        local d = (v.Position - hrp.Position).Magnitude
+                        if d < bestDist then
+                            best = v
+                            bestDist = d
+                        end
+                    end
+                end
+                if best then
+                    while (hrp.Position - best.Position).Magnitude > 30 do
+                        if not active then break end
+                        local v7 = hrp.Position + (best.Position - hrp.Position).Unit * 8
+                        local vec = Vector3.new(v7.X, best.Position.Y + 5, v7.Z)
+                        hrp.CFrame = CFrame.new(vec)
+                        hrp.Velocity = Vector3.zero
+                        hrp.RotVelocity = Vector3.zero
+                        task.wait(0.15)
+                    end
+                    local y = hrp.Position.Y
+                    local targetY = best.Position.Y + 5
+                    while y < targetY do
+                        y = math.min(y + 0.5, targetY)
+                        hrp.CFrame = CFrame.new(Vector3.new(hrp.Position.X, y, hrp.Position.Z))
+                        hrp.Velocity = Vector3.zero
+                        hrp.RotVelocity = Vector3.zero
+                        task.wait(0.05)
+                    end
+                end
+            end
+            local h = character and character:FindFirstChildOfClass("Humanoid")
+            if h then
+                pcall(function() h:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+            end
+        end
+
+        AfkKillAllActive = false
+        AfkKillAllThread = nil
+    end)
+end
+
+local function stopAfkKillAll()
+    AfkKillAllActive = false
+    if AfkKillAllThread then
+        task.cancel(AfkKillAllThread)
+        AfkKillAllThread = nil
+    end
+    pcall(function() Workspace.Gravity = 196.2 end)
+end
+
+FarmTab.AddToggle("AFK Kill All", false, function(Value)
+    if Value then
+        startAfkKillAll()
+    else
+        stopAfkKillAll()
+    end
+end)
+
+-- ==========================================
+-- AUTO RESPAWN (morreu ou está no lobby)
+-- ==========================================
+local function isInLobby()
+    local char = LocalPlayer.Character
+    if not char then return true end
+
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return true end
+
+    if not getEquippedGun(char) then
+        return true
+    end
+
+    return false
+end
+
+local function requestSpawn()
+    pcall(function()
+        ReplicatedStorage.Events.RequestSpawn:InvokeServer()
+    end)
+end
+
+local function startAutoRespawn()
+    if AutoRespawnThread then return end
+    AutoRespawnActive = true
+
+    AutoRespawnThread = task.spawn(function()
+        while AutoRespawnActive do
+            local char = LocalPlayer.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+            if hum and hum.Health <= 0 then
+                requestSpawn()
+                task.wait(1.5)
+            elseif isInLobby() then
+                requestSpawn()
+                task.wait(1.5)
+            else
+                task.wait(0.5)
+            end
+        end
+
+        AutoRespawnThread = nil
+    end)
+end
+
+local function stopAutoRespawn()
+    AutoRespawnActive = false
+    if AutoRespawnThread then
+        task.cancel(AutoRespawnThread)
+        AutoRespawnThread = nil
+    end
+end
+
+FarmTab.AddToggle("Auto Respawn", false, function(Value)
+    if Value then
+        startAutoRespawn()
+    else
+        stopAutoRespawn()
+    end
+end)
+
+--==============================================
+-- CHARACTER RESPAWN — reanexa listeners do AFK Kill All
+--==============================================
+LocalPlayer.CharacterAdded:Connect(function(newChar)
+    task.wait(0.5)
+    if AfkKillAllActive then
+        AfkKillAllActive = false
+        if AfkKillAllThread then
+            pcall(task.cancel, AfkKillAllThread)
+            AfkKillAllThread = nil
+        end
+        startAfkKillAll()
+    end
+end)
