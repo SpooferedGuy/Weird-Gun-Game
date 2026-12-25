@@ -821,19 +821,31 @@ PlayerTab.AddButton("Fly GUI", function()
 end)
 
 --==============================================
--- FARM ⚡ — KILL ALL + KILL ALL TARGET + AFK KILL ALL + AUTO RESPAWN
+-- FARM ⚡ — KILL TARGET + KILL BOTS + KILL PLAYERS
+--           + AFK KILL TARGET + AFK KILL BOTS + AFK KILL PLAYERS
 --==============================================
-local KillAllActive       = false
-local KillAllTargetActive = false
-local AfkKillAllActive    = false
+local KillTargetActive    = false
+local KillBotsActive      = false
+local KillPlayersActive   = false
+
+local AfkKillTargetActive = false
+local AfkBotsActive       = false
+local AfkPlayersActive    = false
+
 local AutoRespawnActive   = false
-local KillAllThread       = nil
-local KillAllTargetThread = nil
-local AfkKillAllThread    = nil
+
+local KillTargetThread    = nil
+local KillBotsThread      = nil
+local KillPlayersThread   = nil
+
+local AfkKillTargetThread = nil
+local AfkBotsThread       = nil
+local AfkPlayersThread    = nil
+
 local AutoRespawnThread   = nil
 
 -- ==========================================
--- RETORNA A ARMA CUSTOMIZADA EQUIPADA (primária ou secundária)
+-- RETORNA A ARMA CUSTOMIZADA EQUIPADA
 -- ==========================================
 local function getEquippedGun(character)
     if not character then return nil end
@@ -854,87 +866,7 @@ local function getEquippedGun(character)
 end
 
 -- ==========================================
--- KILL ALL (não te move — atira em todos os inimigos vivos)
--- ==========================================
-local function getEnemyTargets()
-    local list = {}
-    local myTeam = LocalPlayer.Team
-
-    local serverBots = Workspace:FindFirstChild("ServerBots")
-    if serverBots then
-        for _, bot in ipairs(serverBots:GetChildren()) do
-            local hum = bot:FindFirstChildOfClass("Humanoid")
-            local botTeam = bot:GetAttribute("BotTeam")
-            if hum and hum.Health > 0 and (botTeam == nil or botTeam ~= myTeam) then
-                table.insert(list, hum)
-            end
-        end
-    end
-
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and plr.Team ~= myTeam then
-            local char = plr.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            if hum and hum.Health > 0 then
-                table.insert(list, hum)
-            end
-        end
-    end
-
-    return list
-end
-
-local function startKillAll()
-    if KillAllThread then return end
-    KillAllThread = task.spawn(function()
-        local events = ReplicatedStorage:WaitForChild("Events")
-        local shoot = events:WaitForChild("Shoot")
-
-        while KillAllActive do
-            local char = LocalPlayer.Character
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            local gun = getEquippedGun(char)
-
-            if hrp and gun then
-                local targets = getEnemyTargets()
-                for _, target in ipairs(targets) do
-                    if target and target.Parent and target.Health > 0 then
-                        pcall(function()
-                            shoot:FireServer(unpack({
-                                tick(), gun, hrp.CFrame, true,
-                                { ["1"] = { target, false, true, 240 } },
-                            }))
-                        end)
-                    end
-                end
-            end
-
-            task.wait(0.05)
-        end
-
-        KillAllThread = nil
-    end)
-end
-
-local function stopKillAll()
-    KillAllActive = false
-    if KillAllThread then
-        task.cancel(KillAllThread)
-        KillAllThread = nil
-    end
-end
-
-FarmTab.AddToggle("Kill All", false, function(Value)
-    KillAllActive = Value
-    if Value then
-        startKillAll()
-    else
-        stopKillAll()
-    end
-end)
-
--- ==========================================
--- KILL ALL TARGET (ataca apenas NPCs chamados "Target")
+-- COLETA DE ALVOS
 -- ==========================================
 local function getTargetNPCs()
     local list = {}
@@ -949,73 +881,189 @@ local function getTargetNPCs()
     return list
 end
 
-local function startKillAllTarget()
-    if KillAllTargetThread then return end
-    KillAllTargetThread = task.spawn(function()
-        local events = ReplicatedStorage:WaitForChild("Events")
-        local shoot = events:WaitForChild("Shoot")
+local function getBotTargets()
+    local list = {}
+    local myTeam = LocalPlayer.Team
 
-        while KillAllTargetActive do
-            local char = LocalPlayer.Character
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            local gun = getEquippedGun(char)
+    local serverBots = Workspace:FindFirstChild("ServerBots")
+    if serverBots then
+        for _, bot in ipairs(serverBots:GetChildren()) do
+            local hum = bot:FindFirstChildOfClass("Humanoid")
+            local botTeam = bot:GetAttribute("BotTeam")
+            if hum and hum.Health > 0 and (botTeam == nil or botTeam ~= myTeam) then
+                table.insert(list, hum)
+            end
+        end
+    end
 
-            if hrp and gun then
-                local targets = getTargetNPCs()
-                for _, target in ipairs(targets) do
-                    if target and target.Parent and target.Health > 0 then
-                        pcall(function()
-                            shoot:FireServer(unpack({
-                                tick(), gun, hrp.CFrame, true,
-                                { ["1"] = { target, false, true, 240 } },
-                            }))
-                        end)
-                    end
+    return list
+end
+
+local function getPlayerTargets()
+    local list = {}
+    local myTeam = LocalPlayer.Team
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Team ~= myTeam then
+            local char = plr.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                table.insert(list, hum)
+            end
+        end
+    end
+
+    return list
+end
+
+-- ==========================================
+-- FUNÇÃO GENÉRICA DE ATIRAR EM ALVOS (toggles normais)
+-- ==========================================
+local function shootAtTargets(getTargetsFn, isActiveFn, threadRef)
+    local events = ReplicatedStorage:WaitForChild("Events")
+    local shoot = events:WaitForChild("Shoot")
+
+    while isActiveFn() do
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local gun = getEquippedGun(char)
+
+        if hrp and gun then
+            local targets = getTargetsFn()
+            for _, target in ipairs(targets) do
+                if target and target.Parent and target.Health > 0 then
+                    pcall(function()
+                        shoot:FireServer(unpack({
+                            tick(), gun, hrp.CFrame, true,
+                            { ["1"] = { target, false, true, 240 } },
+                        }))
+                    end)
                 end
             end
-
-            task.wait(0.05)
         end
 
-        KillAllTargetThread = nil
-    end)
-end
-
-local function stopKillAllTarget()
-    KillAllTargetActive = false
-    if KillAllTargetThread then
-        task.cancel(KillAllTargetThread)
-        KillAllTargetThread = nil
+        task.wait(0.05)
     end
+
+    threadRef[1] = nil
 end
 
-FarmTab.AddToggle("Kill All Target", false, function(Value)
-    KillAllTargetActive = Value
+-- ==========================================
+-- KILL TARGET
+-- ==========================================
+FarmTab.AddToggle("Kill Target", false, function(Value)
+    KillTargetActive = Value
     if Value then
-        startKillAllTarget()
+        if not KillTargetThread then
+            KillTargetThread = task.spawn(function()
+                shootAtTargets(getTargetNPCs, function() return KillTargetActive end, { nil })
+                KillTargetThread = nil
+            end)
+        end
     else
-        stopKillAllTarget()
+        if KillTargetThread then
+            pcall(task.cancel, KillTargetThread)
+            KillTargetThread = nil
+        end
     end
 end)
 
 -- ==========================================
--- AFK KILL ALL (entra no chão, atira em vários)
+-- KILL BOTS
 -- ==========================================
-local function startAfkKillAll()
-    if AfkKillAllThread then return end
-    AfkKillAllActive = true
+FarmTab.AddToggle("Kill Bots", false, function(Value)
+    KillBotsActive = Value
+    if Value then
+        if not KillBotsThread then
+            KillBotsThread = task.spawn(function()
+                shootAtTargets(getBotTargets, function() return KillBotsActive end, { nil })
+                KillBotsThread = nil
+            end)
+        end
+    else
+        if KillBotsThread then
+            pcall(task.cancel, KillBotsThread)
+            KillBotsThread = nil
+        end
+    end
+end)
 
-    AfkKillAllThread = task.spawn(function()
+-- ==========================================
+-- KILL PLAYERS
+-- ==========================================
+FarmTab.AddToggle("Kill Players", false, function(Value)
+    KillPlayersActive = Value
+    if Value then
+        if not KillPlayersThread then
+            KillPlayersThread = task.spawn(function()
+                shootAtTargets(getPlayerTargets, function() return KillPlayersActive end, { nil })
+                KillPlayersThread = nil
+            end)
+        end
+    else
+        if KillPlayersThread then
+            pcall(task.cancel, KillPlayersThread)
+            KillPlayersThread = nil
+        end
+    end
+end)
+
+-- ==========================================
+-- AFK KILL — ENGINE COMPARTILHADA
+-- --------------------------------------------------------------
+-- Todos os AFK Kill (Target / Bots / Players) compartilham a MESMA
+-- "engine" de movimentação (gravidade 0, collision disable, approach,
+-- retorno ao spawn). Cada toggle registra sua própria função de coleta
+-- de alvos e seu próprio estado. A engine roda enquanto houver pelo
+-- menos 1 AFK ativo. Isso evita conflitos quando vários estão ligados.
+-- ==========================================
+
+-- Registro dos modos AFK ativos: chave = nome, valor = { active = bool, getTargets = fn }
+local AfkModes = {
+    Target  = { active = false, getTargets = getTargetNPCs },
+    Bots    = { active = false, getTargets = getBotTargets },
+    Players = { active = false, getTargets = getPlayerTargets },
+}
+
+local afkEngineThread = nil
+local afkEngineRunning = false
+
+local function anyAfkActive()
+    for _, mode in pairs(AfkModes) do
+        if mode.active then return true end
+    end
+    return false
+end
+
+local function collectAllAfkTargets()
+    -- Junta os alvos de todos os modos AFK ativos, sem duplicar
+    local seen = {}
+    local list = {}
+    for _, mode in pairs(AfkModes) do
+        if mode.active then
+            for _, hum in ipairs(mode.getTargets()) do
+                if hum and not seen[hum] then
+                    seen[hum] = true
+                    table.insert(list, hum)
+                end
+            end
+        end
+    end
+    return list
+end
+
+local function startAfkEngine()
+    if afkEngineRunning then return end
+    afkEngineRunning = true
+
+    afkEngineThread = task.spawn(function()
         local events = ReplicatedStorage:WaitForChild("Events")
         local shoot = events:WaitForChild("Shoot")
 
         local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
         local gun = getEquippedGun(character)
         local hrp = character:WaitForChild("HumanoidRootPart")
-        local humanoid = character:WaitForChild("Humanoid")
         local originalGravity = Workspace.Gravity
-
-        local active = true
 
         local function disablePartCollision(part)
             if not part or not part:IsA("BasePart") then return end
@@ -1034,45 +1082,16 @@ local function startAfkKillAll()
         end
 
         hrp.Touched:Connect(function(part)
-            if active then disablePartCollision(part) end
+            if afkEngineRunning then disablePartCollision(part) end
         end)
 
-        local function getAllEnemies()
-            local list = {}
-            local myTeam = LocalPlayer.Team
-
-            local serverBots = Workspace:FindFirstChild("ServerBots")
-            if serverBots then
-                for _, bot in ipairs(serverBots:GetChildren()) do
-                    local hum = bot:FindFirstChildOfClass("Humanoid")
-                    local bt = bot:GetAttribute("BotTeam")
-                    if hum and hum.Health > 0 and (bt == nil or bt ~= myTeam) then
-                        table.insert(list, hum)
-                    end
-                end
-            end
-
-            for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= LocalPlayer and plr.Team ~= myTeam then
-                    local c = plr.Character
-                    local hum = c and c:FindFirstChildOfClass("Humanoid")
-                    if hum and hum.Health > 0 then
-                        table.insert(list, hum)
-                    end
-                end
-            end
-
-            return list
-        end
-
         local function approachNearest(enemies)
-            local nearest, nearestRoot, nearestDist = nil, nil, math.huge
+            local nearestRoot, nearestDist = nil, math.huge
             for _, hum in ipairs(enemies) do
                 local root = hum.Parent and hum.Parent:FindFirstChild("HumanoidRootPart")
                 if root then
                     local d = (root.Position - hrp.Position).Magnitude
                     if d < nearestDist then
-                        nearest = hum
                         nearestRoot = root
                         nearestDist = d
                     end
@@ -1082,7 +1101,7 @@ local function startAfkKillAll()
             if not nearestRoot then return end
 
             while (hrp.Position - nearestRoot.Position).Magnitude > 140 do
-                if not active then return end
+                if not afkEngineRunning then return end
                 local v5 = hrp.Position + (nearestRoot.Position - hrp.Position).Unit * 8
                 local vector = Vector3.new(v5.X, nearestRoot.Position.Y - 75, v5.Z)
                 hrp.CFrame = CFrame.new(vector)
@@ -1094,10 +1113,17 @@ local function startAfkKillAll()
         end
 
         Workspace.Gravity = 0
-        while active and AfkKillAllActive and character do
+        while afkEngineRunning do
+            character = LocalPlayer.Character or character
             gun = getEquippedGun(character) or gun
+            local currentHrp = character and character:FindFirstChild("HumanoidRootPart")
+            if currentHrp then hrp = currentHrp end
 
-            local enemies = getAllEnemies()
+            if not anyAfkActive() then
+                break
+            end
+
+            local enemies = collectAllAfkTargets()
 
             if #enemies == 0 then
                 task.wait(0.1)
@@ -1105,7 +1131,7 @@ local function startAfkKillAll()
                 approachNearest(enemies)
 
                 for _, target in ipairs(enemies) do
-                    if target and target.Parent and target.Health > 0 and gun then
+                    if target and target.Parent and target.Health > 0 and gun and hrp then
                         pcall(function()
                             shoot:FireServer(unpack({
                                 tick(), gun, hrp.CFrame, true,
@@ -1121,7 +1147,8 @@ local function startAfkKillAll()
 
         Workspace.Gravity = originalGravity
 
-        if LocalPlayer.Team then
+        -- Retorno ao spawn (apenas se o personagem ainda existir)
+        if LocalPlayer.Team and hrp and hrp.Parent then
             local spawnLocations = Workspace:FindFirstChild("SpawnLocations")
             local teamFolder = spawnLocations and spawnLocations:FindFirstChild(LocalPlayer.Team.Name)
             if teamFolder then
@@ -1137,7 +1164,7 @@ local function startAfkKillAll()
                 end
                 if best then
                     while (hrp.Position - best.Position).Magnitude > 30 do
-                        if not active then break end
+                        if not hrp or not hrp.Parent then break end
                         local v7 = hrp.Position + (best.Position - hrp.Position).Unit * 8
                         local vec = Vector3.new(v7.X, best.Position.Y + 5, v7.Z)
                         hrp.CFrame = CFrame.new(vec)
@@ -1162,25 +1189,59 @@ local function startAfkKillAll()
             end
         end
 
-        AfkKillAllActive = false
-        AfkKillAllThread = nil
+        afkEngineRunning = false
+        afkEngineThread = nil
     end)
 end
 
-local function stopAfkKillAll()
-    AfkKillAllActive = false
-    if AfkKillAllThread then
-        task.cancel(AfkKillAllThread)
-        AfkKillAllThread = nil
+local function stopAfkEngine()
+    afkEngineRunning = false
+    if afkEngineThread then
+        pcall(task.cancel, afkEngineThread)
+        afkEngineThread = nil
     end
     pcall(function() Workspace.Gravity = 196.2 end)
 end
 
-FarmTab.AddToggle("AFK Kill All", false, function(Value)
+-- ==========================================
+-- AFK KILL TARGET
+-- ==========================================
+FarmTab.AddToggle("AFK Kill Target", false, function(Value)
+    AfkModes.Target.active = Value
     if Value then
-        startAfkKillAll()
+        startAfkEngine()
     else
-        stopAfkKillAll()
+        if not anyAfkActive() then
+            stopAfkEngine()
+        end
+    end
+end)
+
+-- ==========================================
+-- AFK KILL BOTS
+-- ==========================================
+FarmTab.AddToggle("AFK Kill Bots", false, function(Value)
+    AfkModes.Bots.active = Value
+    if Value then
+        startAfkEngine()
+    else
+        if not anyAfkActive() then
+            stopAfkEngine()
+        end
+    end
+end)
+
+-- ==========================================
+-- AFK KILL PLAYERS
+-- ==========================================
+FarmTab.AddToggle("AFK Kill Players", false, function(Value)
+    AfkModes.Players.active = Value
+    if Value then
+        startAfkEngine()
+    else
+        if not anyAfkActive() then
+            stopAfkEngine()
+        end
     end
 end)
 
@@ -1248,16 +1309,15 @@ FarmTab.AddToggle("Auto Respawn", false, function(Value)
 end)
 
 --==============================================
--- CHARACTER RESPAWN — reanexa listeners do AFK Kill All
+-- CHARACTER RESPAWN — reanexa engine AFK se necessário
 --==============================================
 LocalPlayer.CharacterAdded:Connect(function(newChar)
     task.wait(0.5)
-    if AfkKillAllActive then
-        AfkKillAllActive = false
-        if AfkKillAllThread then
-            pcall(task.cancel, AfkKillAllThread)
-            AfkKillAllThread = nil
+    if anyAfkActive() then
+        -- Se a engine ainda está rodando, ela mesma captura o novo HRP.
+        -- Só precisamos reiniciar se por algum motivo ela parou.
+        if not afkEngineRunning then
+            startAfkEngine()
         end
-        startAfkKillAll()
     end
 end)
